@@ -1,5 +1,7 @@
 import json
-from typing import Any, Dict, Optional
+import warnings
+from operator import imod
+from typing import Any, Dict, Optional, List
 
 from annotated_doc import Doc
 from fastapi.encoders import jsonable_encoder
@@ -23,11 +25,26 @@ swagger_ui_default_parameters: Annotated[
     "showCommonExtensions": True,
 }
 
+swagger_js_urls_default_parameter: Annotated[
+    list[str],
+    Doc(
+        """
+        Default URLs to load Swagger UI JavaScript files.
+
+        You can use it as a template to add any other URLs needed.
+        """
+    ),
+] = [
+    "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js",
+    "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/",
+    "swagger-ui-standalone-preset.js",
+]
+
 
 def get_swagger_ui_html(
     *,
     openapi_url: Annotated[
-        str,
+        Optional[str],
         Doc(
             """
             The OpenAPI URL that Swagger UI should load and use.
@@ -36,7 +53,27 @@ def get_swagger_ui_html(
             `/openapi.json`.
             """
         ),
-    ],
+    ] = None,
+    openapi_urls: Annotated[
+        Optional[List[Dict[str, str]]],
+        Doc(
+            """
+            List of OpenAPI URLs to load and use.
+
+            They must follow the following format: [{url: url, name: name}].
+            """
+        ),
+    ] = None,
+    openapi_urls_primary_name: Annotated[
+        Optional[str],
+        Doc(
+            """
+            The name of the primary OpenAPI URL.
+
+            This is used when `openapi_urls` is provided.
+            """
+        ),
+    ] = None,
     title: Annotated[
         str,
         Doc(
@@ -46,7 +83,7 @@ def get_swagger_ui_html(
         ),
     ],
     swagger_js_url: Annotated[
-        str,
+        Optional[str],
         Doc(
             """
             The URL to use to load the Swagger UI JavaScript.
@@ -54,7 +91,17 @@ def get_swagger_ui_html(
             It is normally set to a CDN URL.
             """
         ),
-    ] = "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js",
+    ] = None,
+    swagger_js_urls: Annotated[
+        Optional[List[str]],
+        Doc(
+            """
+            The URLs to use to load the Swagger UI JavaScript.
+
+            It is normally set to a CDN URL.
+            """
+        ),
+    ] = None,
     swagger_css_url: Annotated[
         str,
         Doc(
@@ -111,9 +158,32 @@ def get_swagger_ui_html(
     [FastAPI docs for Configure Swagger UI](https://fastapi.tiangolo.com/how-to/configure-swagger-ui/)
     and the [FastAPI docs for Custom Docs UI Static Assets (Self-Hosting)](https://fastapi.tiangolo.com/how-to/custom-docs-ui-assets/).
     """
+    if openapi_urls and openapi_url:
+        warnings.warn(
+            "Both 'openapi_urls' and 'openapi_url' were provided to get_swagger_ui_html(); "
+            "'openapi_urls' takes precedence and 'openapi_url' will be ignored.",
+            UserWarning, stacklevel=2,
+        )
+    if swagger_js_url and swagger_js_urls:
+        warnings.warn(
+            "Both 'swagger_js_url' and 'swagger_js_urls' were provided to get_swagger_ui_html(); "
+            "'swagger_js_urls' takes precedence and 'swagger_js_url' will be ignored.",
+            UserWarning, stacklevel=2,
+        )
+
+    if swagger_js_url is not None and swagger_js_urls is None:
+        swagger_js_urls = [swagger_js_url]
+    elif swagger_js_urls is None:
+        swagger_js_urls = swagger_js_urls_default_parameter
+
     current_swagger_ui_parameters = swagger_ui_default_parameters.copy()
     if swagger_ui_parameters:
         current_swagger_ui_parameters.update(swagger_ui_parameters)
+
+    # Build script tags outside of the outer f-string to avoid backslashes inside nested f-strings
+    swagger_script_tags = "".join(
+        f'<script src="{u}"></script>\n' for u in swagger_js_urls
+    )
 
     html = f"""
     <!DOCTYPE html>
@@ -126,11 +196,13 @@ def get_swagger_ui_html(
     <body>
     <div id="swagger-ui">
     </div>
-    <script src="{swagger_js_url}"></script>
+    {swagger_script_tags}
     <!-- `SwaggerUIBundle` is now available on the page -->
     <script>
     const ui = SwaggerUIBundle({{
-        url: '{openapi_url}',
+    {f"url: '{openapi_url}'," if not openapi_urls else ""}
+    {f"urls: {json.dumps(openapi_urls)}," if openapi_urls else ""}
+    {f'"urls.primaryName": "{openapi_urls_primary_name}",' if openapi_urls else ""}
     """
 
     for key, value in current_swagger_ui_parameters.items():
